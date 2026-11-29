@@ -21,6 +21,8 @@
   const loginCodeInput = document.getElementById("login-code");
   const loginError = document.getElementById("login-error");
   const playerBadge = document.getElementById("player-badge");
+  const adminCmdForm = document.getElementById("admin-cmd-form");
+  const adminCmdInput = document.getElementById("admin-cmd-input");
 
   const DIFFICULTY_SIZES = {
     easy: 9,
@@ -1554,6 +1556,16 @@
   });
   window.addEventListener("keydown", (e) => {
     if (!state.loggedIn) return;
+    if (document.activeElement === adminCmdInput) return;
+    if (e.key === "/" && state.isAdmin) {
+      e.preventDefault();
+      if (document.pointerLockElement === canvas) {
+        document.exitPointerLock();
+      }
+      adminCmdInput.focus();
+      adminCmdInput.value = "/level ";
+      return;
+    }
     if (e.code === "Space") {
       e.preventDefault();
       activatePower(performance.now());
@@ -1657,27 +1669,49 @@
   ]);
   const VALID_CODES = new Set(["1111", "2026", "1234", "belal", "bilal"]);
 
-  function completeLogin(name, unlockAllSkins) {
-    state.loggedIn = true;
-    localStorage.setItem("mouse-maze-user", name);
-    localStorage.setItem("mouse-maze-all-skins", unlockAllSkins ? "1" : "0");
+  function jumpToLevel(lvl) {
+    const parsed = parseInt(lvl, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) return;
+    state.level = parsed;
+    setupLevel(true, true);
+  }
 
-    if (unlockAllSkins) {
+  function applyUrlLevel() {
+    if (!state.isAdmin) return;
+    const params = new URLSearchParams(window.location.search);
+    const qLevel = params.get("level");
+    const hashMatch = window.location.hash.match(/^#\/?level\/(\d+)/i);
+    if (qLevel) jumpToLevel(qLevel);
+    else if (hashMatch) jumpToLevel(hashMatch[1]);
+  }
+
+  function completeLogin(name, isAdmin) {
+    state.loggedIn = true;
+    state.isAdmin = Boolean(isAdmin);
+    localStorage.setItem("mouse-maze-user", name);
+    localStorage.setItem("mouse-maze-admin", state.isAdmin ? "1" : "0");
+
+    if (state.isAdmin) {
       for (const s of SKIN_ORDER) state.unlockedSkins.add(s);
+      adminCmdForm.classList.remove("hidden");
+      playerBadge.textContent = `Admin: ${name}`;
+    } else {
+      adminCmdForm.classList.add("hidden");
+      playerBadge.textContent = name;
     }
 
-    playerBadge.textContent = name;
     playerBadge.classList.remove("hidden");
     loginOverlay.classList.add("hidden");
     updateCoinsUI();
   }
 
   const savedUser = localStorage.getItem("mouse-maze-user");
-  const savedAllSkins = localStorage.getItem("mouse-maze-all-skins") === "1";
+  const savedAdmin = localStorage.getItem("mouse-maze-admin") === "1";
   if (savedUser) {
-    completeLogin(savedUser, savedAllSkins);
+    completeLogin(savedUser, savedAdmin);
   } else {
     state.loggedIn = false;
+    state.isAdmin = false;
   }
 
   playerBadge.addEventListener("click", () => {
@@ -1685,28 +1719,45 @@
       document.exitPointerLock();
     }
     localStorage.removeItem("mouse-maze-user");
-    localStorage.removeItem("mouse-maze-all-skins");
+    localStorage.removeItem("mouse-maze-admin");
     state.loggedIn = false;
+    state.isAdmin = false;
+    adminCmdForm.classList.add("hidden");
     loginOverlay.classList.remove("hidden");
     loginNameInput.focus();
   });
+
+  adminCmdForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!state.isAdmin) return;
+    const raw = adminCmdInput.value.trim();
+    const match = raw.match(/^\/?level\s+(\d+)$/i);
+    if (match) {
+      jumpToLevel(match[1]);
+      adminCmdInput.value = "";
+      adminCmdInput.blur();
+    }
+  });
+
+  window.addEventListener("hashchange", applyUrlLevel);
 
   loginForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const rawName = loginNameInput.value.trim();
     const normName = rawName.toLowerCase().replace(/\s+/g, " ");
     const code = loginCodeInput.value.trim().toLowerCase();
-    const unlockAllSkins = ALLOWED_NAMES.has(normName) && code === "1111";
-
-    if (unlockAllSkins || ALLOWED_NAMES.has(normName) || (rawName && VALID_CODES.has(code))) {
-      loginError.classList.add("hidden");
-      completeLogin(rawName || "Bilal Khalid", unlockAllSkins);
-    } else {
-      loginError.textContent = "Enter Bilal Khalid or a valid access code.";
+    if (!rawName) {
+      loginError.textContent = "Please enter your name.";
       loginError.classList.remove("hidden");
+      return;
     }
+
+    const isAdmin = ALLOWED_NAMES.has(normName) && code === "1111";
+    loginError.classList.add("hidden");
+    completeLogin(rawName, isAdmin);
   });
 
   setupLevel(true);
+  applyUrlLevel();
   requestAnimationFrame(loop);
 })();
