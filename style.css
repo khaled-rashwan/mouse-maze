@@ -356,9 +356,15 @@ select:hover {
   gap: 10px;
 }
 
+.user-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .player-badge {
   display: inline-block;
-  margin-top: 4px;
   padding: 2px 8px;
   border-radius: 999px;
   background: rgba(56, 189, 248, 0.16);
@@ -366,10 +372,28 @@ select:hover {
   color: var(--accent);
   font-size: 0.72rem;
   font-weight: 600;
+  cursor: pointer;
 }
 
-.player-badge.hidden {
+.player-badge.hidden,
+.admin-cmd-form.hidden {
   display: none;
+}
+
+.admin-cmd-form input {
+  width: 92px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  background: #0f172a;
+  color: #facc15;
+  font: inherit;
+  font-size: 0.72rem;
+}
+
+.admin-cmd-form input:focus {
+  outline: none;
+  border-color: #facc15;
 }
 
 .login-backdrop {

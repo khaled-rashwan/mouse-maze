@@ -29,7 +29,12 @@
       <div class="title-group">
         <h1>Mouse Maze</h1>
         <p class="subtitle">Guide the orb to the portal with your mouse</p>
-        <span id="player-badge" class="player-badge hidden"></span>
+        <div class="user-row">
+          <span id="player-badge" class="player-badge hidden" title="Click to switch player"></span>
+          <form id="admin-cmd-form" class="admin-cmd-form hidden">
+            <input id="admin-cmd-input" type="text" placeholder="/level 5" aria-label="Admin command" />
+          </form>
+        </div>
       </div>
 
       <div class="stats">
