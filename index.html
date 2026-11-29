@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mouse Maze</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <div id="login-overlay" class="login-backdrop" role="dialog" aria-modal="true" aria-labelledby="login-title">
@@ -29,12 +29,7 @@
       <div class="title-group">
         <h1>Mouse Maze</h1>
         <p class="subtitle">Guide the orb to the portal with your mouse</p>
-        <div class="user-row">
-          <span id="player-badge" class="player-badge hidden" title="Click to switch player"></span>
-          <form id="admin-cmd-form" class="admin-cmd-form hidden">
-            <input id="admin-cmd-input" type="text" placeholder="/level 5" aria-label="Admin command" />
-          </form>
-        </div>
+        <span id="player-badge" class="player-badge hidden" title="Click to switch player"></span>
       </div>
 
       <div class="stats">
@@ -193,6 +188,6 @@
     </section>
   </main>
 
-  <script src="game.js"></script>
+  <script src="game.js?v=3"></script>
 </body>
 </html>
