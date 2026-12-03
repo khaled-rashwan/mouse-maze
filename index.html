@@ -119,7 +119,14 @@
           </div>
         </div>
 
-        <div class="control-group" aria-label="Ball skin">
+        <div class="control-group" aria-label="Game mode">
+          <div class="mode-picker" role="group" aria-label="Game mode">
+            <button type="button" class="mode-btn active" data-mode="2d" title="2D Normal Mode" aria-label="2D Normal Mode">2D</button>
+            <button type="button" class="mode-btn" data-mode="3d" title="3D First-Person Mode" aria-label="3D First-Person Mode">3D</button>
+          </div>
+        </div>
+
+        <div class="control-group" aria-label="Ball skin" id="skin-group">
           <div class="skin-picker" role="group" aria-label="Ball skin">
             <button type="button" class="skin-btn" data-skin="orb" title="Neon Orb" aria-label="Neon Orb">
               <canvas width="28" height="28"></canvas>
@@ -153,6 +160,22 @@
             <button type="button" class="skin-btn locked" data-skin="cosmic" title="Cosmic Prism (300 Coins)" aria-label="Cosmic Prism (300 Coins)">
               <canvas width="28" height="28"></canvas>
               <span class="price-tag" aria-hidden="true">300</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="control-group hidden" aria-label="3D Weapons" id="weapon-group">
+          <div class="weapon-picker" role="group" aria-label="3D Weapons">
+            <button type="button" class="weapon-btn active" data-weapon="knife" title="Knife (Free)" aria-label="Knife (Free)">
+              <span class="weapon-icon" aria-hidden="true">🔪</span>
+            </button>
+            <button type="button" class="weapon-btn locked" data-weapon="axe" title="Battle Axe (50 Coins)" aria-label="Battle Axe (50 Coins)">
+              <span class="weapon-icon" aria-hidden="true">🪓</span>
+              <span class="price-tag" aria-hidden="true">50</span>
+            </button>
+            <button type="button" class="weapon-btn locked" data-weapon="gun" title="Blaster Gun (100 Coins)" aria-label="Blaster Gun (100 Coins)">
+              <span class="weapon-icon" aria-hidden="true">🔫</span>
+              <span class="price-tag" aria-hidden="true">100</span>
             </button>
           </div>
         </div>
@@ -193,6 +216,6 @@
     </section>
   </main>
 
-  <script src="game.js?v=4"></script>
+  <script src="game.js?v=8"></script>
 </body>
 </html>

@@ -9,6 +9,10 @@
   const heartIcons = Array.from(document.querySelectorAll("#hearts-display .heart"));
   const diffButtons = Array.from(document.querySelectorAll(".diff-btn"));
   const skinButtons = Array.from(document.querySelectorAll(".skin-btn"));
+  const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
+  const weaponButtons = Array.from(document.querySelectorAll(".weapon-btn"));
+  const skinGroup = document.getElementById("skin-group");
+  const weaponGroup = document.getElementById("weapon-group");
   const restartBtn = document.getElementById("restart-btn");
   const newMazeBtn = document.getElementById("new-maze-btn");
   const winOverlay = document.getElementById("win-overlay");
@@ -54,6 +58,12 @@
     cosmic: 300,
   };
 
+  const WEAPON_PRICES = {
+    knife: 0,
+    axe: 50,
+    gun: 100,
+  };
+
   function loadUnlockedSkins() {
     const base = new Set(["orb", "fire", "cyber"]);
     if (localStorage.getItem("mouse-maze-storm-unlocked") === "true") {
@@ -71,8 +81,12 @@
   const state = {
     level: 1,
     difficulty: "medium",
+    mode: "2d",
     skin: localStorage.getItem("mouse-maze-skin") || "orb",
     unlockedSkins: loadUnlockedSkins(),
+    weapon: "knife",
+    unlockedWeapons: new Set(["knife"]),
+    weaponSwingUntil: 0,
     cols: 14,
     rows: 14,
     cellSize: 0,
@@ -274,6 +288,14 @@
       btn.classList.toggle("locked", !unlocked);
       btn.classList.toggle("can-buy", !unlocked && state.coins >= price);
     }
+    for (const btn of weaponButtons) {
+      const w = btn.dataset.weapon;
+      const unlocked = state.unlockedWeapons.has(w);
+      const price = WEAPON_PRICES[w] || 0;
+      btn.classList.toggle("locked", !unlocked);
+      btn.classList.toggle("can-buy", !unlocked && state.coins >= price);
+      btn.classList.toggle("active", state.weapon === w);
+    }
   }
 
   function spawnZombies() {
@@ -303,10 +325,11 @@
     }
 
     state.zombies = [];
-    const totalToSpawn = Math.min(count + 2, candidates.length);
+    const bigCount = Math.min(candidates.length, 4 + Math.floor((state.level - 1) / 2));
+    const totalToSpawn = Math.min(count + bigCount, candidates.length);
     for (let i = 0; i < totalToSpawn; i++) {
       const cell = candidates[i];
-      const isBig = i < 2;
+      const isBig = i < bigCount;
       const dirs = getOpenDirections(cell.c, cell.r);
       const dir = dirs[Math.floor(Math.random() * dirs.length)] || { dc: 0, dr: 0 };
       state.zombies.push({
@@ -403,44 +426,94 @@
     spawnParticles(z.x, z.y, "#84cc16", 12, 90);
   }
 
+  function activate3DWeapon(now) {
+    if (!state.started) state.started = true;
+    const w = state.weapon;
+    const cd = w === "knife" ? 400 : w === "axe" ? 700 : 500;
+    state.power.cooldownDuration = cd;
+    state.power.cooldownUntil = now + cd;
+    state.weaponSwingUntil = now + 220;
+
+    const px = state.player.x;
+    const py = state.player.y;
+    const pa = state.player.angle;
+    const cs = state.cellSize;
+
+    if (w === "knife" || w === "axe") {
+      const range = w === "knife" ? cs * 1.45 : cs * 2.1;
+      const maxArc = w === "knife" ? 0.75 : 1.35;
+      let hitAny = false;
+      for (const z of state.zombies) {
+        if (z.dead) continue;
+        const dx = z.x - px;
+        const dy = z.y - py;
+        const d = Math.hypot(dx, dy);
+        if (d > range + z.radius) continue;
+        let diff = Math.atan2(dy, dx) - pa;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= maxArc) {
+          spawnParticles(z.x, z.y, w === "axe" ? "#f97316" : "#e2e8f0", 16, 150);
+          handleZombieKill(z);
+          hitAny = true;
+          if (w === "knife") break;
+        }
+      }
+      if (hitAny) updateCoinsUI();
+    } else if (w === "gun") {
+      const maxRange = cs * 7;
+      let bestZ = null;
+      let bestDist = Infinity;
+      for (const z of state.zombies) {
+        if (z.dead) continue;
+        const dx = z.x - px;
+        const dy = z.y - py;
+        const d = Math.hypot(dx, dy);
+        if (d > maxRange) continue;
+        let diff = Math.atan2(dy, dx) - pa;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        if (Math.abs(diff) <= 0.25 && d < bestDist) {
+          bestDist = d;
+          bestZ = z;
+        }
+      }
+      if (bestZ) {
+        spawnParticles(bestZ.x, bestZ.y, "#facc15", 20, 170);
+        handleZombieKill(bestZ);
+        updateCoinsUI();
+      }
+    }
+  }
+
   function activatePower(now) {
     if (state.won) return;
     if (now < state.power.cooldownUntil) return;
+    if (state.mode === "3d") {
+      activate3DWeapon(now);
+      return;
+    }
     if (state.coins <= 0) return;
     if (!state.started) {
       state.started = true;
     }
 
-    if (state.skin === "storm" || state.skin === "cosmic") {
-      // Storm (3 targets) or Cosmic Prism (5 targets + 2s invuln)
-      const isCosmic = state.skin === "cosmic";
+    if (state.skin === "storm") {
+      // Storm: chain lightning (3 targets)
       const candidates = state.zombies.filter((z) => !z.dead);
       if (candidates.length === 0) return;
 
       state.coins -= 1;
       updateCoinsUI();
-      state.power.cooldownDuration = isCosmic ? 3200 : 2600;
+      state.power.cooldownDuration = 2600;
       state.power.cooldownUntil = now + state.power.cooldownDuration;
-      if (isCosmic) {
-        state.player.invulnUntil = Math.max(state.player.invulnUntil, now + 2000);
-        state.rings.push({
-          x: state.player.x,
-          y: state.player.y,
-          r: state.player.radius,
-          maxR: state.cellSize * 3.5,
-          color: "#f472b6",
-          life: 0.45,
-          maxLife: 0.45,
-        });
-      }
 
       const chain = [];
       let curX = state.player.x;
       let curY = state.player.y;
       const hitSet = new Set();
-      const maxTargets = isCosmic ? 5 : 3;
 
-      for (let k = 0; k < maxTargets; k++) {
+      for (let k = 0; k < 3; k++) {
         let best = null;
         let bestD = Infinity;
         for (const z of candidates) {
@@ -458,7 +531,6 @@
         curY = best.y;
       }
 
-      const prismColors = ["#f472b6", "#facc15", "#4ade80", "#38bdf8", "#a855f7"];
       for (const seg of chain) {
         const pts = [{ x: seg.fromX, y: seg.fromY }];
         const steps = 4;
@@ -474,37 +546,87 @@
           points: pts,
           life: 0.28,
           maxLife: 0.28,
-          color: isCosmic ? "#f472b6" : "#fef08a",
+          color: "#fef08a",
         });
 
-        if (isCosmic) {
-          for (const c of prismColors) spawnParticles(seg.toX, seg.toY, c, 4, 150);
-        } else {
-          spawnParticles(seg.toX, seg.toY, "#facc15", 16, 170);
-          spawnParticles(seg.toX, seg.toY, "#38bdf8", 10, 120);
-        }
+        spawnParticles(seg.toX, seg.toY, "#facc15", 16, 170);
+        spawnParticles(seg.toX, seg.toY, "#38bdf8", 10, 120);
         handleZombieKill(seg.z);
       }
       updateCoinsUI();
-    } else if (state.skin === "shadow") {
-      // Shadow Phantom: 3s ghost cloak + 55% speed boost
+    } else if (state.skin === "cosmic") {
+      // Cosmic Prism: Time-freeze + 3s invuln + 8-target Meteor Storm
+      const candidates = state.zombies.filter((z) => !z.dead);
       state.coins -= 1;
       updateCoinsUI();
-      state.power.cooldownDuration = 5000;
-      state.power.activeUntil = now + 3000;
-      state.power.cooldownUntil = now + 5000;
+      state.power.cooldownDuration = 3500;
+      state.power.cooldownUntil = now + state.power.cooldownDuration;
+      state.player.invulnUntil = Math.max(state.player.invulnUntil, now + 3000);
+
       state.rings.push({
         x: state.player.x,
         y: state.player.y,
         r: state.player.radius,
-        maxR: state.cellSize * 1.8,
-        color: "#8b5cf6",
-        life: 0.4,
-        maxLife: 0.4,
+        maxR: state.cellSize * 4.5,
+        color: "#f472b6",
+        life: 0.55,
+        maxLife: 0.55,
       });
-      spawnParticles(state.player.x, state.player.y, "#8b5cf6", 18, 140);
+
+      for (const z of candidates) {
+        z.frozenUntil = Math.max(z.frozenUntil, now + 3000);
+      }
+
+      const sorted = [...candidates].sort(
+        (a, b) =>
+          Math.hypot(a.x - state.player.x, a.y - state.player.y) -
+          Math.hypot(b.x - state.player.x, b.y - state.player.y)
+      );
+      const targets = sorted.slice(0, 8);
+      const prismColors = ["#f472b6", "#facc15", "#4ade80", "#38bdf8", "#a855f7"];
+
+      for (const z of targets) {
+        state.bolts.push({
+          points: [
+            { x: z.x + (Math.random() - 0.5) * 40, y: z.y - state.cellSize * 3 },
+            { x: z.x, y: z.y },
+          ],
+          life: 0.35,
+          maxLife: 0.35,
+          color: prismColors[Math.floor(Math.random() * prismColors.length)],
+        });
+        state.rings.push({
+          x: z.x,
+          y: z.y,
+          r: 4,
+          maxR: state.cellSize * 1.4,
+          color: "#a855f7",
+          life: 0.35,
+          maxLife: 0.35,
+        });
+        for (const c of prismColors) spawnParticles(z.x, z.y, c, 5, 160);
+        handleZombieKill(z);
+      }
+      updateCoinsUI();
+    } else if (state.skin === "shadow") {
+      // Shadow Phantom: 4s ghost cloak + speed boost + touch-assassinate
+      state.coins -= 1;
+      updateCoinsUI();
+      state.power.cooldownDuration = 4800;
+      state.power.activeUntil = now + 4000;
+      state.power.cooldownUntil = now + 4800;
+      state.rings.push({
+        x: state.player.x,
+        y: state.player.y,
+        r: state.player.radius,
+        maxR: state.cellSize * 2.2,
+        color: "#8b5cf6",
+        life: 0.45,
+        maxLife: 0.45,
+      });
+      spawnParticles(state.player.x, state.player.y, "#8b5cf6", 22, 160);
     } else if (state.skin === "toxic") {
-      // Toxic Slime: drops a 5s acid pool that melts zombies
+      // Toxic Slime: massive 7s acid pool + 4 homing toxic blobs
       state.coins -= 1;
       updateCoinsUI();
       state.power.cooldownDuration = 4500;
@@ -512,46 +634,125 @@
       state.acidPools.push({
         x: state.player.x,
         y: state.player.y,
-        radius: state.cellSize * 1.8,
-        life: 5,
-        maxLife: 5,
+        radius: state.cellSize * 3.0,
+        life: 7,
+        maxLife: 7,
       });
-      spawnParticles(state.player.x, state.player.y, "#4ade80", 16, 120);
+      spawnParticles(state.player.x, state.player.y, "#4ade80", 22, 140);
+
+      const candidates = state.zombies
+        .filter((z) => !z.dead)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - state.player.x, a.y - state.player.y) -
+            Math.hypot(b.x - state.player.x, b.y - state.player.y)
+        )
+        .slice(0, 4);
+      for (const target of candidates) {
+        const dx = target.x - state.player.x;
+        const dy = target.y - state.player.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const speed = 380;
+        state.projectiles.push({
+          x: state.player.x,
+          y: state.player.y,
+          vx: (dx / dist) * speed,
+          vy: (dy / dist) * speed,
+          speed,
+          radius: Math.max(5, state.player.radius * 0.6),
+          type: "toxic",
+          color: "#4ade80",
+          target,
+        });
+      }
     } else if (state.skin === "solar") {
-      // Solar Nova: blinds/freezes all zombies for 4s + heals 1 heart
+      // Solar Nova: heals 2 hearts + freezes all zombies 5s + incinerates nearby zombies
       state.coins -= 1;
       updateCoinsUI();
-      state.power.cooldownDuration = 6500;
-      state.power.cooldownUntil = now + 6500;
+      state.power.cooldownDuration = 6000;
+      state.power.cooldownUntil = now + 6000;
       if (state.player.hp < 3) {
-        state.player.hp += 1;
+        state.player.hp = Math.min(3, state.player.hp + 2);
         updateHeartsUI();
       }
       state.rings.push({
         x: state.player.x,
         y: state.player.y,
         r: state.player.radius,
-        maxR: canvas.width * 0.85,
+        maxR: canvas.width * 0.9,
         color: "#fde047",
-        life: 0.55,
-        maxLife: 0.55,
+        life: 0.6,
+        maxLife: 0.6,
       });
-      spawnParticles(state.player.x, state.player.y, "#fef08a", 24, 200);
+      spawnParticles(state.player.x, state.player.y, "#fef08a", 30, 220);
+      const blastRadius = state.cellSize * 5;
       for (const z of state.zombies) {
         if (z.dead) continue;
-        z.frozenUntil = Math.max(z.frozenUntil, now + 4000);
-        spawnParticles(z.x, z.y, "#fde047", 8, 90);
+        const d = Math.hypot(z.x - state.player.x, z.y - state.player.y);
+        if (d <= blastRadius) {
+          spawnParticles(z.x, z.y, "#f97316", 16, 150);
+          handleZombieKill(z);
+        } else if (proj.type === "toxic") {
+          spawnParticles(t.x, t.y, "#4ade80", 20, 160);
+          spawnParticles(t.x, t.y, "#a3e635", 10, 110);
+          state.acidPools.push({
+            x: t.x,
+            y: t.y,
+            radius: state.cellSize * 1.5,
+            life: 4.5,
+            maxLife: 4.5,
+          });
+          handleZombieKill(t);
+        } else {
+          z.frozenUntil = Math.max(z.frozenUntil, now + 5000);
+          spawnParticles(z.x, z.y, "#fde047", 8, 90);
+        }
       }
-    } else if (state.skin === "fire" || state.skin === "orb" || state.skin === "vampire") {
+    } else if (state.skin === "vampire") {
+      // Vampire Lord: Blood Bat Swarm (up to 4 homing bats) + 1.5s blood-shield
+      const candidates = state.zombies
+        .filter((z) => !z.dead)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - state.player.x, a.y - state.player.y) -
+            Math.hypot(b.x - state.player.x, b.y - state.player.y)
+        )
+        .slice(0, 4);
+      if (candidates.length === 0) return;
+
+      state.coins -= 1;
+      updateCoinsUI();
+      state.power.cooldownDuration = 3000;
+      state.power.cooldownUntil = now + state.power.cooldownDuration;
+      state.player.invulnUntil = Math.max(state.player.invulnUntil, now + 1500);
+
+      for (const target of candidates) {
+        const dx = target.x - state.player.x;
+        const dy = target.y - state.player.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const speed = 480;
+        state.projectiles.push({
+          x: state.player.x,
+          y: state.player.y,
+          vx: (dx / dist) * speed,
+          vy: (dy / dist) * speed,
+          speed,
+          radius: Math.max(4.5, state.player.radius * 0.58),
+          type: "vampire",
+          color: "#dc2626",
+          target,
+        });
+      }
+      spawnParticles(state.player.x, state.player.y, "#ef4444", 16, 140);
+    } else if (state.skin === "fire" || state.skin === "orb") {
       const target = findNearestZombie(now);
       if (!target) return;
 
       state.coins -= 1;
       updateCoinsUI();
 
-      const pType =
-        state.skin === "fire" ? "fire" : state.skin === "vampire" ? "vampire" : "ice";
-      state.power.cooldownDuration = pType === "vampire" ? 3000 : 2200;
+      const pType = state.skin === "fire" ? "fire" : "ice";
+      state.power.cooldownDuration = 2200;
       state.power.cooldownUntil = now + state.power.cooldownDuration;
 
       const dx = target.x - state.player.x;
@@ -567,13 +768,13 @@
         speed,
         radius: Math.max(4, state.player.radius * 0.55),
         type: pType,
-        color: pType === "fire" ? "#f97316" : pType === "vampire" ? "#dc2626" : "#38bdf8",
+        color: pType === "fire" ? "#f97316" : "#38bdf8",
         target,
       });
       spawnParticles(
         state.player.x,
         state.player.y,
-        pType === "fire" ? "#fb923c" : pType === "vampire" ? "#ef4444" : "#7dd3fc",
+        pType === "fire" ? "#fb923c" : "#7dd3fc",
         10,
         110
       );
@@ -678,7 +879,62 @@
     }
   }
 
+  const keysPressed = new Set();
+  function handleKeyDown3D(e) {
+    keysPressed.add(e.code);
+    if (e.key) keysPressed.add(e.key.toLowerCase());
+    if (
+      state.mode === "3d" &&
+      state.loggedIn &&
+      document.activeElement !== adminCmdInput &&
+      ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD", "KeyI", "KeyJ", "KeyK", "KeyL"].includes(e.code)
+    ) {
+      e.preventDefault();
+    }
+  }
+  function handleKeyUp3D(e) {
+    keysPressed.delete(e.code);
+    if (e.key) keysPressed.delete(e.key.toLowerCase());
+  }
+  document.addEventListener("keydown", handleKeyDown3D, { capture: true });
+  document.addEventListener("keyup", handleKeyUp3D, { capture: true });
+  window.addEventListener("blur", () => keysPressed.clear());
+
   function movePlayer(dt, now) {
+    if (state.mode === "3d") {
+      if (state.won) return;
+      let fwd = 0;
+      let strafe = 0;
+      if (keysPressed.has("ArrowUp") || keysPressed.has("KeyW") || keysPressed.has("w") || keysPressed.has("KeyI") || keysPressed.has("i")) fwd += 1;
+      if (keysPressed.has("ArrowDown") || keysPressed.has("KeyS") || keysPressed.has("s") || keysPressed.has("KeyK") || keysPressed.has("k")) fwd -= 1;
+      if (keysPressed.has("ArrowLeft") || keysPressed.has("KeyA") || keysPressed.has("a") || keysPressed.has("KeyJ") || keysPressed.has("j")) strafe -= 1;
+      if (keysPressed.has("ArrowRight") || keysPressed.has("KeyD") || keysPressed.has("d") || keysPressed.has("KeyL") || keysPressed.has("l")) strafe += 1;
+
+      if (fwd !== 0 || strafe !== 0) {
+        if (!state.started) state.started = true;
+        const len = Math.hypot(fwd, strafe);
+        const nf = fwd / len;
+        const ns = strafe / len;
+        const moveDist = state.player.speed * 0.72 * dt;
+        const cos = Math.cos(state.player.angle);
+        const sin = Math.sin(state.player.angle);
+        const vx = (cos * nf - sin * ns) * moveDist;
+        const vy = (sin * nf + cos * ns) * moveDist;
+        const maxSubStep = Math.max(2, state.player.radius * 0.45);
+        const steps = Math.max(1, Math.ceil(moveDist / maxSubStep));
+        const stepX = vx / steps;
+        const stepY = vy / steps;
+        for (let i = 0; i < steps; i++) {
+          state.player.x += stepX;
+          resolveCollisions();
+          state.player.y += stepY;
+          resolveCollisions();
+        }
+        checkWin();
+      }
+      return;
+    }
+
     if (state.won || !state.pointer.active) return;
 
     const dx = state.pointer.x - state.player.x;
@@ -721,6 +977,17 @@
       state.pointer.y = state.player.y;
     }
 
+    const goalDist = Math.hypot(
+      state.player.x - state.goal.x,
+      state.player.y - state.goal.y
+    );
+    if (goalDist <= state.player.radius + state.goal.radius * 0.7) {
+      handleWin();
+    }
+  }
+
+  function checkWin() {
+    if (state.won || !state.goal) return;
     const goalDist = Math.hypot(
       state.player.x - state.goal.x,
       state.player.y - state.goal.y
@@ -804,14 +1071,15 @@
       if (pDist < z.radius + state.player.radius * 0.85) {
         const phased = state.skin === "shadow" && now < state.power.activeUntil;
         if (phased) {
-          z.frozenUntil = now + 1500;
-          spawnParticles(z.x, z.y, "#8b5cf6", 10, 110);
+          spawnParticles(z.x, z.y, "#8b5cf6", 18, 160);
+          handleZombieKill(z);
         } else if (now >= state.player.invulnUntil) {
-          state.player.hp -= 1;
+          const dmg = z.isBig ? 2 : 1;
+          state.player.hp = Math.max(0, state.player.hp - dmg);
           state.player.invulnUntil = now + 1500;
           state.hitFlashUntil = now + 260;
           updateHeartsUI();
-          spawnParticles(state.player.x, state.player.y, "#ef4444", 16, 150);
+          spawnParticles(state.player.x, state.player.y, "#ef4444", z.isBig ? 26 : 16, 160);
           if (state.player.hp <= 0) {
             resetPlayer();
             return;
@@ -848,6 +1116,17 @@
             state.player.hp += 1;
             updateHeartsUI();
           }
+        } else if (proj.type === "toxic") {
+          spawnParticles(t.x, t.y, "#4ade80", 20, 160);
+          spawnParticles(t.x, t.y, "#a3e635", 10, 110);
+          state.acidPools.push({
+            x: t.x,
+            y: t.y,
+            radius: state.cellSize * 1.5,
+            life: 4.5,
+            maxLife: 4.5,
+          });
+          handleZombieKill(t);
         } else {
           t.frozenUntil = now + 5000;
           spawnParticles(t.x, t.y, "#38bdf8", 16, 130);
@@ -910,7 +1189,349 @@
     winOverlay.classList.remove("hidden");
   }
 
+  function raycastMaze(ox, oy, angle, maxDist) {
+    const cs = state.cellSize;
+    const stepSize = Math.max(4, cs * 0.14);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    let dist = 0;
+    let prevCol = Math.floor(ox / cs);
+    let prevRow = Math.floor(oy / cs);
+
+    while (dist < maxDist) {
+      dist += stepSize;
+      const rx = ox + cos * dist;
+      const ry = oy + sin * dist;
+      const col = Math.floor(rx / cs);
+      const row = Math.floor(ry / cs);
+
+      if (col < 0 || row < 0 || col >= state.cols || row >= state.rows) {
+        return { dist, hitSide: 0 };
+      }
+
+      if (col !== prevCol || row !== prevRow) {
+        const cell = state.grid[prevRow]?.[prevCol];
+        if (cell) {
+          if (col > prevCol && cell.walls.right) return { dist, hitSide: 1 };
+          if (col < prevCol && cell.walls.left) return { dist, hitSide: 1 };
+          if (row > prevRow && cell.walls.bottom) return { dist, hitSide: 2 };
+          if (row < prevRow && cell.walls.top) return { dist, hitSide: 2 };
+        }
+        prevCol = col;
+        prevRow = row;
+      }
+    }
+    return { dist: maxDist, hitSide: 0 };
+  }
+
+  function draw3D(now) {
+    const w = canvas.width;
+    const h = canvas.height;
+    const cs = state.cellSize;
+    const px = state.player.x;
+    const py = state.player.y;
+    const pa = state.player.angle;
+
+    // Ceiling & floor
+    const ceilGrad = ctx.createLinearGradient(0, 0, 0, h * 0.5);
+    ceilGrad.addColorStop(0, "#020617");
+    ceilGrad.addColorStop(1, "#0f172a");
+    ctx.fillStyle = ceilGrad;
+    ctx.fillRect(0, 0, w, h * 0.5);
+
+    const floorGrad = ctx.createLinearGradient(0, h * 0.5, 0, h);
+    floorGrad.addColorStop(0, "#ca8a04");
+    floorGrad.addColorStop(1, "#facc15");
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, h * 0.5, w, h * 0.5);
+
+    // Raycast walls
+    const fov = Math.PI / 2.7;
+    const numRays = 80;
+    const sliceW = w / numRays;
+    const maxDist = cs * Math.max(state.cols, state.rows) * 1.1;
+    const zBuffer = new Float32Array(numRays);
+
+    for (let i = 0; i < numRays; i++) {
+      const rayAngle = pa - fov / 2 + (i / numRays) * fov;
+      const hit = raycastMaze(px, py, rayAngle, maxDist);
+      const correctedDist = Math.max(4, hit.dist * Math.cos(rayAngle - pa));
+      zBuffer[i] = correctedDist;
+
+      const wallH = Math.min(h * 1.4, (cs * h * 0.95) / correctedDist);
+      const shade = Math.max(0.22, 1 - correctedDist / (cs * 9));
+      const sideMult = hit.hitSide === 1 ? 0.78 : 1.0;
+      const v = Math.floor(185 * shade * sideMult);
+
+      const wallTop = (h - wallH) / 2;
+      ctx.fillStyle = `rgb(${v},${v},${v + 8})`;
+      ctx.fillRect(i * sliceW, wallTop, sliceW + 1, wallH);
+
+      // Crisp top & bottom wall trim so corridors and corners are super clear
+      ctx.fillStyle = `rgba(15, 23, 42, ${0.55 * shade})`;
+      ctx.fillRect(i * sliceW, wallTop, sliceW + 1, 2);
+      ctx.fillRect(i * sliceW, wallTop + wallH - 2, sliceW + 1, 2);
+    }
+
+    // 3D Zombie billboards
+    const sprites = state.zombies
+      .filter((z) => !z.dead)
+      .map((z) => {
+        const dx = z.x - px;
+        const dy = z.y - py;
+        const dist = Math.hypot(dx, dy);
+        let ang = Math.atan2(dy, dx) - pa;
+        while (ang > Math.PI) ang -= Math.PI * 2;
+        while (ang < -Math.PI) ang += Math.PI * 2;
+        return { z, dist, ang };
+      })
+      .filter((s) => Math.abs(s.ang) < fov * 0.75 && s.dist > 4)
+      .sort((a, b) => b.dist - a.dist);
+
+    for (const s of sprites) {
+      const screenX = (0.5 + s.ang / fov) * w;
+      const rayIdx = Math.min(numRays - 1, Math.max(0, Math.floor((screenX / w) * numRays)));
+      if (s.dist > zBuffer[rayIdx]) continue;
+
+      // Perspective-correct size, feet planted on the floor line
+      const perpDist = Math.max(cs * 0.3, s.dist * Math.cos(s.ang));
+      const wallH = Math.min(h * 1.4, (cs * h * 0.95) / perpDist);
+      const big = s.z.isBig;
+      const zh = wallH * (big ? 0.86 : 0.66);
+      const zw = zh * (big ? 0.5 : 0.42);
+      const feetY = h * 0.5 + wallH * 0.5;
+      const topY = feetY - zh;
+      const fog = Math.max(0.3, 1 - s.dist / (cs * 9));
+      const frozen = now < s.z.frozenUntil;
+      const k = (r, g, b) =>
+        `rgb(${Math.floor(r * fog)},${Math.floor(g * fog)},${Math.floor(b * fog)})`;
+
+      const phase = now * 0.009 + s.z.wobble;
+      const stride = frozen ? 0 : Math.sin(phase);
+      const bob = frozen ? 0 : Math.abs(Math.sin(phase)) * zh * 0.018;
+      const sway = frozen ? 0 : Math.sin(phase * 0.5) * zw * 0.05;
+      const cx = screenX + sway;
+
+      ctx.save();
+
+      // Soft shadow on the floor
+      ctx.fillStyle = `rgba(0, 0, 0, ${0.42 * fog})`;
+      ctx.beginPath();
+      ctx.ellipse(screenX, feetY, zw * 0.62, zh * 0.035, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legs (torn trousers) with walking swing
+      const legW = zw * 0.2;
+      const legTop = topY + zh * 0.6 - bob;
+      for (const side of [-1, 1]) {
+        const lift = side * stride > 0 ? zh * 0.02 * Math.abs(stride) : 0;
+        const lx = cx + side * zw * 0.15 + side * stride * zw * 0.06;
+        ctx.fillStyle = frozen ? k(30, 80, 120) : big ? k(30, 24, 20) : k(38, 52, 72);
+        ctx.fillRect(lx - legW / 2, legTop, legW, feetY - legTop - lift);
+        // shoe
+        ctx.fillStyle = k(20, 16, 14);
+        ctx.fillRect(lx - legW * 0.65, feetY - zh * 0.04 - lift, legW * 1.3, zh * 0.04);
+      }
+
+      // Torso (tattered shirt)
+      const torsoTop = topY + zh * 0.25 - bob;
+      const torsoH = zh * 0.38;
+      const torsoW = zw * (big ? 0.78 : 0.64);
+      ctx.fillStyle = frozen ? k(30, 90, 140) : big ? k(110, 24, 24) : k(88, 92, 100);
+      ctx.fillRect(cx - torsoW / 2, torsoTop, torsoW, torsoH);
+      // jagged torn hem
+      ctx.beginPath();
+      const teeth = 5;
+      ctx.moveTo(cx - torsoW / 2, torsoTop + torsoH);
+      for (let t = 0; t < teeth; t++) {
+        const x0 = cx - torsoW / 2 + (torsoW / teeth) * t;
+        ctx.lineTo(x0 + torsoW / teeth / 2, torsoTop + torsoH + zh * (0.03 + (t % 2) * 0.03));
+        ctx.lineTo(x0 + torsoW / teeth, torsoTop + torsoH);
+      }
+      ctx.closePath();
+      ctx.fill();
+      // blood stains
+      if (!frozen) {
+        ctx.fillStyle = `rgba(120, 10, 10, ${0.65 * fog})`;
+        ctx.beginPath();
+        ctx.ellipse(cx - torsoW * 0.15, torsoTop + torsoH * 0.55, torsoW * 0.2, torsoH * 0.22, 0.4, 0, Math.PI * 2);
+        ctx.ellipse(cx + torsoW * 0.22, torsoTop + torsoH * 0.25, torsoW * 0.1, torsoH * 0.14, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Arms reaching out toward the player
+      const armW = Math.max(2, zw * 0.17);
+      ctx.lineCap = "round";
+      ctx.lineWidth = armW;
+      ctx.strokeStyle = frozen ? k(60, 150, 200) : big ? k(80, 120, 30) : k(120, 150, 60);
+      for (const side of [-1, 1]) {
+        const reach = stride * side * zh * 0.025;
+        const shoulderX = cx + side * torsoW * 0.5;
+        const shoulderY = torsoTop + torsoH * 0.12;
+        const handX = cx + side * zw * 0.46;
+        const handY = torsoTop + torsoH * 0.62 + reach;
+        ctx.beginPath();
+        ctx.moveTo(shoulderX, shoulderY);
+        ctx.lineTo(handX, handY);
+        ctx.stroke();
+        // clawed hand
+        ctx.fillStyle = frozen ? k(120, 200, 240) : k(140, 170, 70);
+        ctx.beginPath();
+        ctx.arc(handX, handY, armW * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Head with rotting skin gradient
+      const headR = zw * (big ? 0.34 : 0.3);
+      const headY = topY + zh * 0.13 - bob;
+      const skinGrad = ctx.createRadialGradient(
+        cx - headR * 0.3, headY - headR * 0.3, headR * 0.15,
+        cx, headY, headR * 1.1
+      );
+      if (frozen) {
+        skinGrad.addColorStop(0, k(190, 235, 255));
+        skinGrad.addColorStop(1, k(60, 130, 190));
+      } else {
+        skinGrad.addColorStop(0, k(170, 200, 100));
+        skinGrad.addColorStop(1, k(70, 100, 40));
+      }
+      ctx.fillStyle = skinGrad;
+      ctx.beginPath();
+      ctx.ellipse(cx, headY, headR, headR * 1.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // patchy hair
+      ctx.fillStyle = k(28, 22, 16);
+      ctx.beginPath();
+      ctx.ellipse(cx - headR * 0.35, headY - headR * 0.95, headR * 0.5, headR * 0.22, -0.3, 0, Math.PI * 2);
+      ctx.ellipse(cx + headR * 0.5, headY - headR * 0.85, headR * 0.35, headR * 0.18, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      // stitched scar
+      ctx.strokeStyle = k(70, 10, 10);
+      ctx.lineWidth = Math.max(1, headR * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(cx + headR * 0.1, headY - headR * 0.7);
+      ctx.lineTo(cx + headR * 0.55, headY - headR * 0.25);
+      ctx.stroke();
+      // sunken eye sockets
+      const eyeY = headY - headR * 0.12;
+      const eyeDX = headR * 0.42;
+      ctx.fillStyle = k(18, 26, 8);
+      ctx.beginPath();
+      ctx.ellipse(cx - eyeDX, eyeY, headR * 0.28, headR * 0.24, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + eyeDX, eyeY, headR * 0.28, headR * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // glowing eyes
+      ctx.fillStyle = frozen ? "#e0f2fe" : big ? "#ff2a2a" : "#ef4444";
+      ctx.shadowColor = frozen ? "#7dd3fc" : "#ff0000";
+      ctx.shadowBlur = Math.min(12, headR * 0.6);
+      ctx.beginPath();
+      ctx.arc(cx - eyeDX, eyeY, Math.max(1.2, headR * 0.12), 0, Math.PI * 2);
+      ctx.arc(cx + eyeDX, eyeY, Math.max(1.2, headR * 0.12), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      // gaping mouth with teeth
+      const mouthY = headY + headR * 0.55;
+      ctx.fillStyle = k(40, 5, 5);
+      ctx.beginPath();
+      ctx.ellipse(cx, mouthY, headR * 0.38, headR * 0.2 + Math.abs(stride) * headR * 0.04, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = k(220, 215, 190);
+      for (let t = -2; t <= 2; t++) {
+        ctx.fillRect(cx + t * headR * 0.14 - headR * 0.04, mouthY - headR * 0.18, headR * 0.08, headR * 0.1);
+      }
+
+      // Boss aura for big zombies
+      if (big && !frozen) {
+        ctx.strokeStyle = `rgba(239, 68, 68, ${0.45 + 0.2 * Math.sin(now * 0.008)})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - zw * 0.58, topY - zh * 0.02, zw * 1.16, zh * 1.04);
+      }
+
+      ctx.restore();
+    }
+
+    // First-person weapon HUD
+    const swing = now < state.weaponSwingUntil ? Math.sin(((state.weaponSwingUntil - now) / 220) * Math.PI) * 28 : 0;
+    ctx.save();
+    ctx.font = "64px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const weaponIcon = state.weapon === "axe" ? "🪓" : state.weapon === "gun" ? "🔫" : "🔪";
+    ctx.translate(w - 110 - swing * 0.6, h - 80 + swing * 0.4);
+    ctx.rotate(-swing * 0.02);
+    ctx.fillText(weaponIcon, 0, 0);
+    ctx.restore();
+
+    // Top-right Mini-Map
+    const mapSize = 140;
+    const mapPad = 14;
+    const mapX = w - mapSize - mapPad;
+    const mapY = mapPad;
+    const cellM = mapSize / Math.max(state.cols, state.rows);
+
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+    ctx.lineWidth = 2;
+    ctx.fillRect(mapX, mapY, mapSize, mapSize);
+    ctx.strokeRect(mapX, mapY, mapSize, mapSize);
+
+    // Mini-map walls
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.75)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let r = 0; r < state.rows; r++) {
+      for (let c = 0; c < state.cols; c++) {
+        const cell = state.grid[r][c];
+        const cx = mapX + c * cellM;
+        const cy = mapY + r * cellM;
+        if (cell.walls.top) { ctx.moveTo(cx, cy); ctx.lineTo(cx + cellM, cy); }
+        if (cell.walls.right) { ctx.moveTo(cx + cellM, cy); ctx.lineTo(cx + cellM, cy + cellM); }
+        if (cell.walls.bottom) { ctx.moveTo(cx, cy + cellM); ctx.lineTo(cx + cellM, cy + cellM); }
+        if (cell.walls.left) { ctx.moveTo(cx, cy); ctx.lineTo(cx, cy + cellM); }
+      }
+    }
+    ctx.stroke();
+
+    // Mini-map exit
+    ctx.fillStyle = "#22c55e";
+    ctx.fillRect(mapX + (state.cols - 0.8) * cellM, mapY + (state.rows - 0.8) * cellM, cellM * 0.6, cellM * 0.6);
+
+    // Mini-map zombies
+    for (const z of state.zombies) {
+      if (z.dead) continue;
+      ctx.fillStyle = z.isBig ? "#ef4444" : "#84cc16";
+      ctx.beginPath();
+      ctx.arc(mapX + (z.x / cs) * cellM, mapY + (z.y / cs) * cellM, z.isBig ? 3.2 : 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Mini-map player + direction
+    const mpx = mapX + (px / cs) * cellM;
+    const mpy = mapY + (py / cs) * cellM;
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.arc(mpx, mpy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(mpx, mpy);
+    ctx.lineTo(mpx + Math.cos(pa) * 9, mpy + Math.sin(pa) * 9);
+    ctx.stroke();
+    ctx.restore();
+
+    // Controls hint
+    ctx.fillStyle = "rgba(226, 232, 240, 0.75)";
+    ctx.font = "12px sans-serif";
+    ctx.fillText("WASD / Arrows: Walk & Turn  •  Space / Click: Attack", 14, h - 14);
+  }
+
   function draw(now) {
+    if (state.mode === "3d") {
+      draw3D(now);
+      return;
+    }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     const cs = state.cellSize;
@@ -1048,14 +1669,22 @@
 
       ctx.save();
       ctx.translate(z.x, z.y + bounceY);
+
+      // Realistic drop shadow
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(0, z.radius * 0.42, z.radius * 0.95, z.radius * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.rotate(angle + wobble);
 
-      // Big Zombie boss aura
+      // Big Zombie pulsing crimson boss aura
       if (z.isBig && !frozen) {
-        ctx.strokeStyle = "rgba(239, 68, 68, 0.55)";
-        ctx.lineWidth = 2;
+        const pulse = 1.22 + Math.sin(now * 0.008 + z.wobble) * 0.08;
+        ctx.strokeStyle = "rgba(239, 68, 68, 0.65)";
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(0, 0, z.radius * 1.25, 0, Math.PI * 2);
+        ctx.arc(0, 0, z.radius * pulse, 0, Math.PI * 2);
         ctx.stroke();
       }
 
@@ -1065,43 +1694,62 @@
         : partying
           ? "#a855f7"
           : z.isBig
-            ? "#7f1d1d"
-            : "#3f2e21";
+            ? "#450a0a"
+            : "#292524";
       ctx.beginPath();
-      ctx.ellipse(-z.radius * 0.15, 0, z.radius * 0.65, z.radius * 1.08, 0, 0, Math.PI * 2);
+      ctx.ellipse(-z.radius * 0.15, 0, z.radius * 0.68, z.radius * 1.12, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Swinging zombie arms
-      ctx.strokeStyle = frozen ? "#7dd3fc" : z.isBig ? "#4d7c0f" : "#65a30d";
-      ctx.lineWidth = Math.max(2, z.radius * 0.34);
+      // Bloodstain / tattered tear on jacket
+      if (!frozen && !partying) {
+        ctx.fillStyle = z.isBig ? "rgba(220, 38, 38, 0.55)" : "rgba(153, 27, 27, 0.45)";
+        ctx.beginPath();
+        ctx.arc(-z.radius * 0.2, z.radius * 0.35, z.radius * 0.28, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Outstretched zombie arms & clawed hands
+      ctx.strokeStyle = frozen ? "#7dd3fc" : z.isBig ? "#365314" : "#4d7c0f";
+      ctx.lineWidth = Math.max(2, z.radius * 0.32);
       ctx.lineCap = "round";
       ctx.beginPath();
       ctx.moveTo(0, -z.radius * 0.72);
-      ctx.lineTo(z.radius * (1.1 + stride * 0.2), -z.radius * 0.45);
+      ctx.lineTo(z.radius * (1.12 + stride * 0.2), -z.radius * 0.44);
       ctx.moveTo(0, z.radius * 0.72);
-      ctx.lineTo(z.radius * (1.1 - stride * 0.2), z.radius * 0.45);
+      ctx.lineTo(z.radius * (1.12 - stride * 0.2), z.radius * 0.44);
       ctx.stroke();
 
-      // Zombie head
-      ctx.fillStyle = frozen ? "#38bdf8" : "#84cc16";
+      // Zombie head with pale decaying skin tone
+      ctx.fillStyle = frozen ? "#38bdf8" : z.isBig ? "#65a30d" : "#84cc16";
       ctx.beginPath();
       ctx.arc(z.radius * 0.08, 0, z.radius * 0.85, 0, Math.PI * 2);
       ctx.fill();
-
-      // Dark scar/patch on head
-      ctx.strokeStyle = frozen ? "#0284c7" : "#365314";
-      ctx.lineWidth = Math.max(1.2, z.radius * 0.14);
-      ctx.beginPath();
-      ctx.moveTo(-z.radius * 0.35, -z.radius * 0.3);
-      ctx.lineTo(z.radius * 0.05, -z.radius * 0.1);
+      ctx.strokeStyle = frozen ? "#0284c7" : "#1a2e05";
+      ctx.lineWidth = Math.max(1, z.radius * 0.08);
       ctx.stroke();
 
-      // Glowing eyes
-      ctx.fillStyle = frozen ? "#e0f2fe" : partying ? "#facc15" : "#ef4444";
-      const eyeR = Math.max(1.4, z.radius * 0.2);
+      // Stitched wound / scar on head
+      ctx.strokeStyle = frozen ? "#0284c7" : "#450a0a";
+      ctx.lineWidth = Math.max(1.2, z.radius * 0.13);
       ctx.beginPath();
-      ctx.arc(z.radius * 0.48, -z.radius * 0.26, eyeR, 0, Math.PI * 2);
-      ctx.arc(z.radius * 0.48, z.radius * 0.26, eyeR, 0, Math.PI * 2);
+      ctx.moveTo(-z.radius * 0.38, -z.radius * 0.32);
+      ctx.lineTo(z.radius * 0.06, -z.radius * 0.1);
+      ctx.stroke();
+
+      // Sunken dark eye sockets
+      ctx.fillStyle = frozen ? "#0c4a6e" : "#1a2e05";
+      const socketR = Math.max(2, z.radius * 0.28);
+      ctx.beginPath();
+      ctx.arc(z.radius * 0.46, -z.radius * 0.26, socketR, 0, Math.PI * 2);
+      ctx.arc(z.radius * 0.46, z.radius * 0.26, socketR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glowing pupils
+      ctx.fillStyle = frozen ? "#e0f2fe" : partying ? "#facc15" : z.isBig ? "#ff1f1f" : "#ef4444";
+      const eyeR = Math.max(1.2, z.radius * 0.16);
+      ctx.beginPath();
+      ctx.arc(z.radius * 0.5, -z.radius * 0.26, eyeR, 0, Math.PI * 2);
+      ctx.arc(z.radius * 0.5, z.radius * 0.26, eyeR, 0, Math.PI * 2);
       ctx.fill();
 
       // Party cone hat when dancing
@@ -1500,19 +2148,24 @@
   }
 
   function loop(now) {
-    const dt = Math.min(0.05, (now - state.lastFrame) / 1000);
-    state.lastFrame = now;
-
-    if (state.started && !state.won) {
-      state.elapsed += dt;
-      timerDisplay.textContent = `${state.elapsed.toFixed(1)}s`;
-    }
-
-    movePlayer(dt, now);
-    updateZombies(dt, now);
-    updateEffects(dt, now);
-    draw(now);
+    // Always schedule the next frame first so one error can never freeze the game
     requestAnimationFrame(loop);
+    try {
+      const dt = Math.min(0.05, (now - state.lastFrame) / 1000);
+      state.lastFrame = now;
+
+      if (state.started && !state.won) {
+        state.elapsed += dt;
+        timerDisplay.textContent = `${state.elapsed.toFixed(1)}s`;
+      }
+
+      movePlayer(dt, now);
+      updateZombies(dt, now);
+      updateEffects(dt, now);
+      draw(now);
+    } catch (err) {
+      console.error("Game loop error:", err);
+    }
   }
 
   function updatePointerFromEvent(event) {
@@ -1752,12 +2405,120 @@
       return;
     }
 
-    const isAdmin = ALLOWED_NAMES.has(normName) && code === "1111";
+    const isAdmin = (ALLOWED_NAMES.has(normName) || normName === "bilal khaled") && code === "1111";
+    if (isAdmin) {
+      for (const s of SKIN_ORDER) state.unlockedSkins.add(s);
+      for (const w of Object.keys(WEAPON_PRICES)) state.unlockedWeapons.add(w);
+      saveUnlockedSkins();
+      updateCoinsUI();
+    }
     loginError.classList.add("hidden");
     completeLogin(rawName, isAdmin);
   });
 
   setupLevel(true);
   applyUrlLevel();
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button === 0 && state.mode === "3d" && state.loggedIn && !state.won) {
+      activatePower(performance.now());
+    }
+  });
+
+  let lastMouseX3D = null;
+  canvas.addEventListener("mousemove", (e) => {
+    if (state.mode !== "3d" || !state.loggedIn || state.won) return;
+    if (document.pointerLockElement === canvas) {
+      state.player.angle += e.movementX * 0.0003;
+    } else {
+      if (lastMouseX3D !== null) {
+        const dx = e.clientX - lastMouseX3D;
+        state.player.angle += dx * 0.0004;
+      }
+      lastMouseX3D = e.clientX;
+    }
+  });
+  canvas.addEventListener("mouseleave", () => {
+    lastMouseX3D = null;
+  });
+
+  const modeSnapshots = { "2d": null, "3d": null };
+
+  modeButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      btn.blur();
+      const m = btn.dataset.mode;
+      if (!m || m === state.mode) return;
+
+      // Save current mode state so 2D and 3D are completely independent
+      modeSnapshots[state.mode] = {
+        level: state.level,
+        cols: state.cols,
+        rows: state.rows,
+        cellSize: state.cellSize,
+        grid: state.grid,
+        player: { ...state.player },
+        coins: state.coins,
+        zombies: state.zombies.map((z) => ({ ...z })),
+        elapsed: state.elapsed,
+        started: state.started,
+        won: state.won,
+      };
+
+      state.mode = m;
+      modeButtons.forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
+      if (skinGroup) skinGroup.classList.toggle("hidden", m === "3d");
+      if (weaponGroup) weaponGroup.classList.toggle("hidden", m !== "3d");
+
+      const snap = modeSnapshots[m];
+      if (snap) {
+        state.level = snap.level;
+        state.cols = snap.cols;
+        state.rows = snap.rows;
+        state.cellSize = snap.cellSize;
+        state.grid = snap.grid;
+        state.player = { ...snap.player };
+        state.coins = snap.coins;
+        state.zombies = snap.zombies.map((z) => ({ ...z }));
+        state.elapsed = snap.elapsed;
+        state.started = snap.started;
+        state.won = snap.won;
+        levelDisplay.textContent = String(state.level);
+        updateHeartsUI();
+        updateCoinsUI();
+      } else {
+        state.level = 1;
+        levelDisplay.textContent = "1";
+        setupLevel(true, false);
+        if (m === "3d") {
+          const c0 = state.grid[0]?.[0];
+          if (c0 && !c0.walls.right) {
+            state.player.angle = 0;
+          } else if (c0 && !c0.walls.bottom) {
+            state.player.angle = Math.PI / 2;
+          }
+        }
+      }
+    });
+  });
+
+  weaponButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const w = btn.dataset.weapon;
+      if (!w) return;
+      if (state.unlockedWeapons.has(w)) {
+        state.weapon = w;
+        updateCoinsUI();
+        return;
+      }
+      const price = WEAPON_PRICES[w] || 0;
+      if (state.coins >= price) {
+        state.coins -= price;
+        state.unlockedWeapons.add(w);
+        state.weapon = w;
+        updateCoinsUI();
+      }
+    });
+  });
+
   requestAnimationFrame(loop);
 })();
