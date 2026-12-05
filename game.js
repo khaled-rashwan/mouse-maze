@@ -2364,11 +2364,23 @@
     }
   }
 
+  function waitForCloud(timeoutMs = 3000) {
+    if (window.mouseMazeCloud) return Promise.resolve(window.mouseMazeCloud);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(window.mouseMazeCloud || null), timeoutMs);
+      window.addEventListener("mouse-maze-cloud-ready", () => {
+        clearTimeout(timer);
+        resolve(window.mouseMazeCloud || null);
+      }, { once: true });
+    });
+  }
+
   async function loadPlayerProgress(playerId) {
     if (!playerId) return;
     let data = null;
-    if (window.mouseMazeCloud && typeof window.mouseMazeCloud.loadPlayer === "function") {
-      data = await window.mouseMazeCloud.loadPlayer(playerId);
+    const cloud = await waitForCloud();
+    if (cloud && typeof cloud.loadPlayer === "function") {
+      data = await cloud.loadPlayer(playerId);
     }
     if (!data) {
       try {
@@ -2376,7 +2388,10 @@
         if (local) data = JSON.parse(local);
       } catch {}
     }
-    if (!data) return;
+    if (!data) {
+      savePlayerProgress();
+      return;
+    }
     if (Number.isFinite(data.level) && data.level >= 1) state.level = data.level;
     if (Number.isFinite(data.coins)) state.coins = data.coins;
     if (data.skin && data.skin in SKIN_PRICES) state.skin = data.skin;
