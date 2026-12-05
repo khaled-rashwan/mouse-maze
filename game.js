@@ -2310,6 +2310,7 @@
   nextLevelBtn.addEventListener("click", () => {
     state.level += 1;
     setupLevel(true, true);
+    savePlayerProgress();
   });
 
   replayBtn.addEventListener("click", () => resetPlayer());
@@ -2338,10 +2339,68 @@
     else if (hashMatch) jumpToLevel(hashMatch[1]);
   }
 
-  function completeLogin(name, isAdmin) {
+  function getPlayerId(name, code) {
+    const cleanName = String(name || "").trim().toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_-]/g, "");
+    const cleanCode = String(code || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    return `${cleanName || "player"}_${cleanCode || "nocode"}`;
+  }
+
+  function savePlayerProgress() {
+    if (!state.playerId) return;
+    const data = {
+      level: state.level,
+      coins: state.coins,
+      skin: state.skin,
+      unlockedSkins: Array.from(state.unlockedSkins),
+      weapon: state.weapon,
+      unlockedWeapons: Array.from(state.unlockedWeapons),
+      updatedAt: Date.now(),
+    };
+    try {
+      localStorage.setItem(`mouse-maze-save-${state.playerId}`, JSON.stringify(data));
+    } catch {}
+    if (window.mouseMazeCloud && typeof window.mouseMazeCloud.savePlayer === "function") {
+      window.mouseMazeCloud.savePlayer(state.playerId, data);
+    }
+  }
+
+  async function loadPlayerProgress(playerId) {
+    if (!playerId) return;
+    let data = null;
+    if (window.mouseMazeCloud && typeof window.mouseMazeCloud.loadPlayer === "function") {
+      data = await window.mouseMazeCloud.loadPlayer(playerId);
+    }
+    if (!data) {
+      try {
+        const local = localStorage.getItem(`mouse-maze-save-${playerId}`);
+        if (local) data = JSON.parse(local);
+      } catch {}
+    }
+    if (!data) return;
+    if (Number.isFinite(data.level) && data.level >= 1) state.level = data.level;
+    if (Number.isFinite(data.coins)) state.coins = data.coins;
+    if (data.skin && data.skin in SKIN_PRICES) state.skin = data.skin;
+    if (Array.isArray(data.unlockedSkins)) {
+      for (const s of data.unlockedSkins) {
+        if (s in SKIN_PRICES) state.unlockedSkins.add(s);
+      }
+    }
+    if (data.weapon && data.weapon in WEAPON_PRICES) state.weapon = data.weapon;
+    if (Array.isArray(data.unlockedWeapons)) {
+      for (const w of data.unlockedWeapons) {
+        if (w in WEAPON_PRICES) state.unlockedWeapons.add(w);
+      }
+    }
+    setupLevel(true);
+    updateCoinsUI();
+  }
+
+  function completeLogin(name, isAdmin, code = "") {
     state.loggedIn = true;
     state.isAdmin = Boolean(isAdmin);
+    state.playerId = getPlayerId(name, code);
     localStorage.setItem("mouse-maze-user", name);
+    localStorage.setItem("mouse-maze-code", code);
     localStorage.setItem("mouse-maze-admin", state.isAdmin ? "1" : "0");
 
     if (state.isAdmin) {
@@ -2356,12 +2415,14 @@
     playerBadge.classList.remove("hidden");
     loginOverlay.classList.add("hidden");
     updateCoinsUI();
+    loadPlayerProgress(state.playerId);
   }
 
   const savedUser = localStorage.getItem("mouse-maze-user");
+  const savedCode = localStorage.getItem("mouse-maze-code") || "";
   const savedAdmin = localStorage.getItem("mouse-maze-admin") === "1";
   if (savedUser) {
-    completeLogin(savedUser, savedAdmin);
+    completeLogin(savedUser, savedAdmin, savedCode);
   } else {
     state.loggedIn = false;
     state.isAdmin = false;
@@ -2372,9 +2433,11 @@
       document.exitPointerLock();
     }
     localStorage.removeItem("mouse-maze-user");
+    localStorage.removeItem("mouse-maze-code");
     localStorage.removeItem("mouse-maze-admin");
     state.loggedIn = false;
     state.isAdmin = false;
+    state.playerId = null;
     adminCmdForm.classList.add("hidden");
     loginOverlay.classList.remove("hidden");
     loginNameInput.focus();
@@ -2413,7 +2476,7 @@
       updateCoinsUI();
     }
     loginError.classList.add("hidden");
-    completeLogin(rawName, isAdmin);
+    completeLogin(rawName, isAdmin, code);
   });
 
   setupLevel(true);

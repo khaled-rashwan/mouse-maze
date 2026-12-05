@@ -219,6 +219,41 @@
     </section>
   </main>
 
-  <script src="game.js?v=8"></script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+    import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBE1si1xTFFEDPD5zly5iIQLzP_FoV-mbk",
+      authDomain: "mouse-maze-f01c4.firebaseapp.com",
+      projectId: "mouse-maze-f01c4",
+      storageBucket: "mouse-maze-f01c4.firebasestorage.app",
+      messagingSenderId: "284396814119",
+      appId: "1:284396814119:web:67f71c168e43cbe31eb302"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    window.mouseMazeCloud = {
+      async loadPlayer(playerId) {
+        try {
+          const snap = await getDoc(doc(db, "players", playerId));
+          return snap.exists() ? snap.data() : null;
+        } catch (err) {
+          console.warn("Cloud load failed, using local save:", err);
+          return null;
+        }
+      },
+      async savePlayer(playerId, data) {
+        try {
+          await setDoc(doc(db, "players", playerId), data, { merge: true });
+        } catch (err) {
+          console.warn("Cloud save failed:", err);
+        }
+      }
+    };
+  </script>
+  <script src="game.js?v=9"></script>
 </body>
 </html>
